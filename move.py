@@ -1,93 +1,94 @@
-#library imports
 import pygame
+import time
+import sys
 from djitellopy import tello
-import cv2
 
-# speed and rotation constants
-SPEED = 30
-ROTATE = 30
 
-# basic controller for movement
-class ControlMovement:
-    def __init__(self, drone):
-        self.drone = drone
-        self.flying = False
+class DroneCMD:
+    SPEED = 50
+    GAP = 0.05
 
-    #returns vector for movement from presed buttons
-    def keyboard_rc(self):
-        keys = pygame.key.get_pressed()
-        lr = fb = ud = yaw = 0
+    def __init__(self):
+        self.drone = tello.Tello()
+        self.drone.connect()
+        print(self.drone.get_battery())
+        self.set_status(True, False)
 
-        if keys[pygame.K_RIGHT]: lr = -SPEED
-        elif keys[pygame.K_LEFT]: lr = SPEED
+    def get_status(self):
+        return [self.running, self.flying]
 
-        if keys[pygame.K_UP]: fb = SPEED
-        elif keys[pygame.K_DOWN]: fb = -SPEED
+    def set_status(self, running, flying):
+        self.running = running
+        self.flying = flying
 
-        if keys[pygame.K_w]: ud = SPEED
-        elif keys[pygame.K_s]: ud = -SPEED
+    def take_off(self):
+        self.drone.takeoff()
+        self.set_status(True, True)
 
-        if keys[pygame.K_d]: yaw = ROTATE
-        elif keys[pygame.K_a]: yaw = -ROTATE
+    def land(self):
+        self.drone.send_rc_control(0, 0, 0, 0)
+        self.drone.land()
+        self.set_status(False, False)
 
-        return lr, fb, ud, yaw
+    def move_rc(self, v):
+        v = [i * self.SPEED for i in v]
+        print(v)
+        self.drone.send_rc_control(v[0], v[1], v[2], v[3])
 
-    def handle_event(self, event):
+
+class ControlHandler:
+    def __init__(self):
+        pygame.init()
+        display = pygame.display.set_mode((300, 300))
+
+    def handle_kb_event(self, event):
+        lr_vel, fb_val, up_vel, yaw_vel = 0, 0, 0, 0
+        # checking if keydown event happened or not
         if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_SPACE and not self.flying:
-                self.drone.takeoff()
-                self.flying = True
-            elif event.key == pygame.K_l and self.flying:
-                self.drone.land()
-                self.flying = False
+            if event.key == pygame.K_RIGHT:
+                lr_vel = 1
+            elif event.key == pygame.K_LEFT:
+                lr_vel = -1
 
-def frame_to_pygame_surface(frame_bgr):
-    frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-    frame_rgb = cv2.resize(frame_rgb, (400, 300))
-    return pygame.surfarray.make_surface(frame_rgb.swapaxes(0, 1))
+            if event.key == pygame.K_UP:
+                fb_val = -1
+            elif event.key == pygame.K_DOWN:
+                fb_val = 1
 
-#initialize tello
-mytel = tello.Tello()
-mytel.connect()
-print("Battery:", mytel.get_battery(), "%")
-mytel.streamon()
-frame_read = mytel.get_frame_read()
+            if event.key == pygame.K_w:
+                up_vel = 1
+            elif event.key == pygame.K_s:
+                up_vel = -1
 
-#initialize pygame
-pygame.init()
-win = pygame.display.set_mode((400, 300))
-pygame.display.set_caption("Tello Keyboard Control")
-clock = pygame.time.Clock()
+            if event.key == pygame.K_d:
+                yaw_vel = 1
+            elif event.key == pygame.K_a:
+                yaw_vel = -1
 
-#init controller
-controller = ControlMovement(mytel)
-running = True
+        return [lr_vel, fb_val, up_vel, yaw_vel]
 
-while running:
+
+ctrl_handler = ControlHandler()
+drone_handler = DroneCMD()
+while drone_handler.running:
+    # creating a loop to check events that
     for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
-        controller.handle_event(event)
-
-    frame = frame_read.frame
-    win.blit(frame_to_pygame_surface(frame), (0, 0))
-    pygame.display.flip()
-
-    lr, fb, ud, yaw = controller.keyboard_rc()
-
-    if controller.flying:
-        mytel.send_rc_control(lr, fb, ud, yaw)
-    else:
-        mytel.send_rc_control(0, 0, 0, 0)
-
-    clock.tick(25)
-
-try:
-    if controller.flying:
-        mytel.land()
-except:
-    pass
-
-mytel.streamoff()
-mytel.end()
-pygame.quit()
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_SPACE:
+                if not drone_handler.flying:
+                    drone_handler.take_off()
+                else:
+                    drone_handler.land()
+                    pygame.quit()
+                    sys.exit()
+            elif event.key in [pygame.K_ESCAPE, pygame.K_q, pygame.QUIT]:
+                drone_handler.land()
+                pygame.quit()
+                sys.exit()
+            else:
+                if drone_handler.flying:
+                    mv_vector = ctrl_handler.handle_kb_event(event)
+                    drone_handler.move_rc(mv_vector)
+                    print(mv_vector)
+            time.sleep(drone_handler.GAP)
+        # print(status)
